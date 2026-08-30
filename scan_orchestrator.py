@@ -13,25 +13,22 @@ from port_scanner import run_port_scan
 from vulnerability_scanner import run_vuln_scan
 from resolution_engine import generate_resolutions
 
-try:
-    from database_manager import MongoAtlasManager
-except ImportError:
-    MongoAtlasManager = None
+from database_manager import MirageDBManager
 
 class ScanOrchestrator:
     def __init__(self, silent=False):
         self.workspace_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.state = MirageState(self.workspace_root)
         self.silent = silent
-        self.db = MongoAtlasManager() if MongoAtlasManager else None
+        self.db = MirageDBManager(self.workspace_root)
         
     def log(self, message, cloud=False):
         timestamp = datetime.now().strftime("%H:%M:%S")
         if not self.silent:
             print(f"[{timestamp}] [SCAN] {message}")
-        if cloud and self.db and self.db.db is not None:
+        if cloud and self.db:
             self.db.insert_event({
-                "component": "scan",
+                "component": "SCAN",
                 "type": "audit_status",
                 "severity": "info",
                 "message": message
@@ -77,10 +74,8 @@ class ScanOrchestrator:
     def start_daemon(self, interval=3600):
         self.log(f" Mode 'Mise à jour continue' activé (Intervalle: {interval}s)")
         try:
-            # --- START COMMAND LISTENER IN BACKGROUND ---
-            if self.db:
-                import threading
-                threading.Thread(target=self._command_listener, daemon=True).start()
+            import threading
+            threading.Thread(target=self._command_listener, daemon=True).start()
                 
             while True:
                 self.run_full_audit()
@@ -89,35 +84,32 @@ class ScanOrchestrator:
         except KeyboardInterrupt:
             self.log(" Mode continu arrêté par l'utilisateur.")
     def _command_listener(self):
-        """Vérifie si une demande de scan a été envoyée via MongoDB"""
-        self.log("[*] Listener de scans distants activé.")
+        """Écoute les commandes SCAN (dashboard / API)."""
+        self.log("[*] Listener de commandes SCAN activé.")
         while True:
             try:
-                if self.db:
-                    self.db.send_heartbeat("scan")
-                    commands = self.db.get_pending_commands("scan")
-                    for cmd in commands:
-                        action = cmd.get("action")
-                        cmd_id = cmd.get("_id")
-                        
-                        if action == "run_full_audit":
-                            self.log("[!] Commande reçue : Lancement audit complet immédiat.")
+                self.db.send_heartbeat("SCAN")
+                for cmd in self.db.get_pending_commands("SCAN"):
+                    action = cmd.get("action")
+                    cmd_id = cmd.get("_id")
+
+                    if action in ("run_full_audit", "discovery"):
+                        self.log("[!] Commande reçue : audit réseau complet.")
+                        self.run_full_audit()
+                        self.db.update_command_status(cmd_id, "executed")
+
+                    elif action in ("scan_target", "scan"):
+                        target = cmd.get("target_ip")
+                        if target and "/" not in str(target):
+                            self.log(f"[!] Commande reçue : scan ciblé sur {target}")
+                            run_port_scan(target)
+                            run_vuln_scan(target)
+                            self.db.update_command_status(cmd_id, "executed")
+                        else:
+                            self.log("[!] Commande discovery : audit complet.")
                             self.run_full_audit()
                             self.db.update_command_status(cmd_id, "executed")
-                        
-                        elif action == "scan_target":
-                            target = cmd.get("target_ip")
-                            if target:
-                                self.log(f"[!] Commande reçue : Scan ciblé sur {target}")
-                                run_port_scan(target)
-                                run_vuln_scan(target)
-                                self.db.update_command_status(cmd_id, "executed")
-                            
-                time.sleep(10)
-            except Exception as e:
-                self.log(f"Erreur Scan Command Listener : {e}")
-                time.sleep(20)
-                            
+
                 time.sleep(10)
             except Exception as e:
                 self.log(f"Erreur Scan Command Listener : {e}")

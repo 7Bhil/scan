@@ -1,5 +1,11 @@
 # Compiled python files
 *.pyc
+__pycache__/
+
+# Databases
+*.sqlite
+*.sqlite3
+*.db
 
 #ignore IDE settings
 *.idea*
@@ -17,9 +23,10 @@ user.txt
 pass.txt
 logs.txt
 *.log
-results.*
+result*
+results*
 .owasp-nettacker*
-.nettacker/data*
+.nettacker*
 .data*
 *.sarif
 *.dd.json
@@ -30,4 +37,7 @@ results.*
 .coverage
 coverage.xml
 
+# Environments
 venv
+.venv
+
